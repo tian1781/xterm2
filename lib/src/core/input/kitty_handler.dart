@@ -28,8 +28,22 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
       return null;
     }
 
+    // 没开「报事件类型」（0b10）时协议只报按下（连发也当按下报），抬起什么都
+    // 不发。下面几条编码路不看事件类型，不在这里拦，抬起会被原样再编一遍、
+    // 当成第二次按下送出去：Shift+Enter 换出两行、Ctrl+C 一按就是两下。
+    if (event.type == TerminalKeyEventType.release &&
+        mode & _reportEventTypes == 0) {
+      return null;
+    }
+
     final specialCode = _specialKeyCode(event.key);
     if (specialCode != null) {
+      // 单按修饰键（Shift / Ctrl / Alt / Super）与锁定键只在「所有键都报成
+      // 转义码」（0b1000）下才报；平时按 Shift 打个大写字母不该多出两串序列。
+      if (_isModifierKeyCode(specialCode) &&
+          mode & _reportAllKeysAsEscapeCodes == 0) {
+        return null;
+      }
       return _sequence(specialCode, event);
     }
 
@@ -356,6 +370,13 @@ class KittyKeyboardInputHandler implements TerminalInputHandler {
       TerminalKey.metaRight => 57450,
       _ => null,
     };
+  }
+
+  /// 照 kitty 自己的 `is_modifier_key`（kitty/keys.c）：左右 Shift / Ctrl /
+  /// Alt / Super / Hyper / Meta 与 ISO Level3 / Level5 Shift（57441–57454），
+  /// 加 Caps Lock / Scroll Lock / Num Lock（57358–57360）。
+  bool _isModifierKeyCode(int code) {
+    return (code >= 57441 && code <= 57454) || (code >= 57358 && code <= 57360);
   }
 
   int? _numpadKeyCode(TerminalKey key) {

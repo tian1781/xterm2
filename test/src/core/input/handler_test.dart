@@ -489,6 +489,182 @@ void main() {
       expect(output, ['\x1b[97;5:2u', '\x1b[97;1:3u', '\x1b[1;1:3A']);
     });
 
+    // 没开报事件类型（0b10）时，抬起不能被当成第二次按下：Claude Code 推的是
+    // flag 5，Shift+Enter 换出两行、Ctrl+C 一按就退出都是这么来的。
+    test('does not report key releases without Kitty event types', () {
+      for (final mode in ['\x1b[=1u', '\x1b[=5u', '\x1b[=9u']) {
+        final output = <String>[];
+        final handled = <bool>[];
+        final terminal = Terminal(onOutput: output.add);
+        terminal.write(mode);
+
+        void release(
+          TerminalKey key, {
+          bool shift = false,
+          bool ctrl = false,
+          bool alt = false,
+        }) {
+          handled.add(terminal.keyInput(
+            key,
+            shift: shift,
+            ctrl: ctrl,
+            alt: alt,
+            type: TerminalKeyEventType.release,
+          ));
+        }
+
+        release(TerminalKey.enter, shift: true);
+        release(TerminalKey.keyC, ctrl: true);
+        release(TerminalKey.escape);
+        release(TerminalKey.keyA);
+        release(TerminalKey.keyB, alt: true);
+        release(TerminalKey.backspace, alt: true);
+        release(TerminalKey.arrowLeft, shift: true);
+        release(TerminalKey.f5);
+        release(TerminalKey.f13);
+        release(TerminalKey.numpad1);
+
+        expect(output, isEmpty, reason: mode);
+        expect(handled, everyElement(isFalse), reason: mode);
+      }
+    });
+
+    test('sends one sequence per key press without Kitty event types', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+      terminal.write('\x1b[=5u');
+
+      for (final (key, shift, ctrl) in [
+        (TerminalKey.enter, true, false),
+        (TerminalKey.keyC, false, true),
+        (TerminalKey.escape, false, false),
+      ]) {
+        terminal.keyInput(key, shift: shift, ctrl: ctrl);
+        terminal.keyInput(
+          key,
+          shift: shift,
+          ctrl: ctrl,
+          type: TerminalKeyEventType.release,
+        );
+      }
+      // 连发照协议当按下报（不带 :2）。
+      terminal.keyInput(
+        TerminalKey.keyA,
+        ctrl: true,
+        type: TerminalKeyEventType.repeat,
+      );
+
+      expect(output, ['\x1b[13;2u', '\x1b[99;5u', '\x1b[27u', '\x1b[97;5u']);
+    });
+
+    test('reports key releases with Kitty event types', () {
+      for (final mode in ['\x1b[=3u', '\x1b[=7u']) {
+        final output = <String>[];
+        final terminal = Terminal(onOutput: output.add);
+        terminal.write(mode);
+
+        terminal.keyInput(TerminalKey.enter, shift: true);
+        terminal.keyInput(
+          TerminalKey.enter,
+          shift: true,
+          type: TerminalKeyEventType.release,
+        );
+        terminal.keyInput(TerminalKey.keyC, ctrl: true);
+        terminal.keyInput(
+          TerminalKey.keyC,
+          ctrl: true,
+          type: TerminalKeyEventType.release,
+        );
+        terminal.keyInput(
+          TerminalKey.escape,
+          type: TerminalKeyEventType.release,
+        );
+
+        expect(
+            output,
+            [
+              '\x1b[13;2u',
+              '\x1b[13;2:3u',
+              '\x1b[99;5u',
+              '\x1b[99;5:3u',
+              '\x1b[27;1:3u',
+            ],
+            reason: mode);
+      }
+    });
+
+    // 单按修饰键与锁定键只在「所有键都报成转义码」（0b1000）下才报。
+    const modifierKeys = [
+      TerminalKey.shiftLeft,
+      TerminalKey.shiftRight,
+      TerminalKey.controlLeft,
+      TerminalKey.controlRight,
+      TerminalKey.altLeft,
+      TerminalKey.altRight,
+      TerminalKey.metaLeft,
+      TerminalKey.metaRight,
+      TerminalKey.capsLock,
+      TerminalKey.numLock,
+      TerminalKey.scrollLock,
+    ];
+
+    test('does not report lone modifier keys without report-all', () {
+      for (final mode in ['\x1b[=1u', '\x1b[=3u', '\x1b[=7u', '\x1b[=23u']) {
+        final output = <String>[];
+        final terminal = Terminal(onOutput: output.add);
+        terminal.write(mode);
+
+        for (final key in modifierKeys) {
+          final pressed = terminal.keyInput(
+            key,
+            shift: key == TerminalKey.shiftLeft,
+            ctrl: key == TerminalKey.controlLeft,
+          );
+          final released = terminal.keyInput(
+            key,
+            type: TerminalKeyEventType.release,
+          );
+          expect(pressed, isFalse, reason: '$mode $key');
+          expect(released, isFalse, reason: '$mode $key');
+        }
+
+        expect(output, isEmpty, reason: mode);
+      }
+    });
+
+    test('reports lone modifier keys in report-all mode', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.write('\x1b[=8u');
+      terminal.keyInput(TerminalKey.shiftLeft, shift: true);
+      terminal.keyInput(TerminalKey.capsLock);
+      terminal.write('\x1b[=10u');
+      terminal.keyInput(TerminalKey.controlLeft, ctrl: true);
+      terminal.keyInput(
+        TerminalKey.controlLeft,
+        type: TerminalKeyEventType.release,
+      );
+
+      expect(output, [
+        '\x1b[57441;2u',
+        '\x1b[57358u',
+        '\x1b[57442;5u',
+        '\x1b[57442;1:3u',
+      ]);
+    });
+
+    test('still reports non-modifier special keys without report-all', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.write('\x1b[=1u');
+      terminal.keyInput(TerminalKey.printScreen);
+      terminal.keyInput(TerminalKey.mediaPlayPause);
+
+      expect(output, ['\x1b[57361u', '\x1b[57430u']);
+    });
+
     test('does not emit key releases outside Kitty event reporting', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);
