@@ -32,6 +32,7 @@ const defaultInputHandler = CascadeInputHandler([
   BackspaceInputHandler(),
   ApplicationKeypadInputHandler(),
   ExtendedFunctionKeyInputHandler(),
+  LegacyModifiedEnterInputHandler(),
   KeytabInputHandler(),
   CtrlInputHandler(),
   FixtermsInputHandler(),
@@ -189,6 +190,39 @@ class ModifyOtherKeysInputHandler implements TerminalInputHandler {
     if (event.alt) modifiers += 2;
     if (event.ctrl) modifiers += 4;
     return modifiers;
+  }
+}
+
+/// 程序没开任何扩展键盘模式时，带 Shift / Ctrl 的回车按普通回车发。
+///
+/// 默认 keytab 照抄 Konsole，把 Shift+Enter 编成 `\e[27;2;13~`、Ctrl+Enter
+/// 编成 `\e[27;5;13~`——这是 xterm modifyOtherKeys 的格式，只有程序自己开了
+/// modifyOtherKeys（vim 发 `\e[>4;2m`，Emacs 发 `\e[>4;1m`）才认得。shell 的
+/// 行编辑器不认，把 `;2;13~` 当字面文字插进命令行：`echo AAA` 后按 Shift+Enter
+/// 再打 `echo BBB` 回车，执行的是 `echo AAA;2;13~echo BBB`。xterm 默认、系统
+/// 「终端」、iTerm2 默认、Windows Terminal 在这里都发 `\r`。
+///
+/// 所以两种扩展模式都没开时，去掉 Shift / Ctrl 再查 keytab：得到 `\r`（LNM 下
+/// `\r\n`），带 Alt 时 `\e\r`。开了 modifyOtherKeys（1 或 2）就交回 keytab 照旧
+/// 编码；开了 kitty 协议时也不管，由 [KittyKeyboardInputHandler] 处理。
+class LegacyModifiedEnterInputHandler implements TerminalInputHandler {
+  const LegacyModifiedEnterInputHandler([this.keytab]);
+
+  final Keytab? keytab;
+
+  @override
+  String? call(TerminalKeyboardEvent event) {
+    if (event.type == TerminalKeyEventType.release) return null;
+    if (event.key != TerminalKey.enter && event.key != TerminalKey.returnKey) {
+      return null;
+    }
+    if (!event.shift && !event.ctrl) return null;
+    if (event.state.modifyOtherKeysMode != 0) return null;
+    if (event.state.kittyKeyboardMode != 0) return null;
+
+    return KeytabInputHandler(keytab)(
+      event.copyWith(shift: false, ctrl: false),
+    );
   }
 }
 

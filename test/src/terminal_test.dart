@@ -3460,6 +3460,18 @@ void main() {
     expect(output, ['\x1bP1\$r>4;2m\x1b\\']);
   });
 
+  test('Terminal remembers modifyOtherKeys level 1', () {
+    final output = <String>[];
+    final terminal = Terminal(onOutput: output.add);
+
+    terminal.write('\x1b[>4;1m\x1bP\$q>4m\x1b\\');
+    expect(terminal.modifyOtherKeysMode, 1);
+    terminal.write('\x1b[>4;0m\x1bP\$q>4m\x1b\\');
+    expect(terminal.modifyOtherKeysMode, 0);
+
+    expect(output, ['\x1bP1\$r>4;1m\x1b\\', '\x1bP1\$r>4;0m\x1b\\']);
+  });
+
   test('Terminal reports title mode status strings', () {
     final output = <String>[];
     final terminal = Terminal(onOutput: output.add);

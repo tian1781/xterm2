@@ -3208,7 +3208,11 @@ class Terminal
   @override
   void setModifyOtherKeysMode(int resource, int mode) {
     if (resource != 4) return;
+    // 1 也要记下：带修饰键的回车只在程序开了 modifyOtherKeys（Emacs 开 1、
+    // vim 开 2）时才编成 `\e[27;m;13~`，没开时按普通回车发（见
+    // LegacyModifiedEnterInputHandler）。文字键的编码仍只在 2 下改。
     _modifyOtherKeysMode = switch (mode) {
+      1 => 1,
       2 => 2,
       _ => 0,
     };

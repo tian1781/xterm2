@@ -11,32 +11,88 @@ void main() {
       expect(output, ['\r']);
     });
 
-    test('encodes modified enter keys distinctly', () {
+    // 依次按 Shift / Alt / Shift+Alt / Ctrl / Shift+Ctrl / Alt+Ctrl /
+    // Shift+Alt+Ctrl 加回车。
+    void pressModifiedEnters(Terminal terminal, TerminalKey key) {
+      terminal.keyInput(key, shift: true);
+      terminal.keyInput(key, alt: true);
+      terminal.keyInput(key, shift: true, alt: true);
+      terminal.keyInput(key, ctrl: true);
+      terminal.keyInput(key, shift: true, ctrl: true);
+      terminal.keyInput(key, alt: true, ctrl: true);
+      terminal.keyInput(key, shift: true, alt: true, ctrl: true);
+    }
+
+    // 没开 modifyOtherKeys 也没开 kitty 协议时，shell 不认 `\e[27;2;13~`，会把
+    // `;2;13~` 当字面文字插进命令行。xterm 默认、系统「终端」都只发回车。
+    test('sends modified enter as a plain enter in the default mode', () {
+      for (final key in [TerminalKey.enter, TerminalKey.returnKey]) {
+        final output = <String>[];
+        final terminal = Terminal(onOutput: output.add);
+
+        pressModifiedEnters(terminal, key);
+
+        expect(
+            output,
+            [
+              '\r',
+              '\x1b\r',
+              '\x1b\r',
+              '\r',
+              '\r',
+              '\x1b\r',
+              '\x1b\r',
+            ],
+            reason: '$key');
+      }
+    });
+
+    test('sends modified enter as a plain enter in line feed mode', () {
       final output = <String>[];
       final terminal = Terminal(onOutput: output.add);
 
+      terminal.write('\x1b[20h');
+      terminal.keyInput(TerminalKey.enter);
       terminal.keyInput(TerminalKey.enter, shift: true);
-      terminal.keyInput(TerminalKey.enter, alt: true);
-      terminal.keyInput(TerminalKey.enter, shift: true, alt: true);
       terminal.keyInput(TerminalKey.enter, ctrl: true);
-      terminal.keyInput(TerminalKey.enter, shift: true, ctrl: true);
-      terminal.keyInput(TerminalKey.enter, alt: true, ctrl: true);
-      terminal.keyInput(
-        TerminalKey.enter,
-        shift: true,
-        alt: true,
-        ctrl: true,
-      );
 
-      expect(output, [
-        '\x1b[27;2;13~',
-        '\x1b\r',
-        '\x1b[27;4;13~',
-        '\x1b[27;5;13~',
-        '\x1b[27;6;13~',
-        '\x1b[27;7;13~',
-        '\x1b[27;8;13~',
-      ]);
+      expect(output, ['\r\n', '\r\n', '\r\n']);
+    });
+
+    test('encodes modified enter keys distinctly under modifyOtherKeys', () {
+      // vim 开 2，Emacs 开 1；两种下带修饰键的回车都照 xterm 编成 CSI 27。
+      for (final mode in ['\x1b[>4;2m', '\x1b[>4;1m']) {
+        final output = <String>[];
+        final terminal = Terminal(onOutput: output.add);
+
+        terminal.write(mode);
+        pressModifiedEnters(terminal, TerminalKey.enter);
+
+        expect(
+            output,
+            [
+              '\x1b[27;2;13~',
+              '\x1b\r',
+              '\x1b[27;4;13~',
+              '\x1b[27;5;13~',
+              '\x1b[27;6;13~',
+              '\x1b[27;7;13~',
+              '\x1b[27;8;13~',
+            ],
+            reason: mode);
+      }
+    });
+
+    test('goes back to a plain enter once modifyOtherKeys is reset', () {
+      final output = <String>[];
+      final terminal = Terminal(onOutput: output.add);
+
+      terminal.write('\x1b[>4;2m');
+      terminal.keyInput(TerminalKey.enter, shift: true);
+      terminal.write('\x1b[>4m');
+      terminal.keyInput(TerminalKey.enter, shift: true);
+
+      expect(output, ['\x1b[27;2;13~', '\r']);
     });
 
     test('encodes modified escape keys distinctly', () {
