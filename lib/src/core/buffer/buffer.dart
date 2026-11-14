@@ -914,7 +914,13 @@ class Buffer {
   void _scrollDownFullWidth(int count) {
     for (var i = absoluteMarginBottom; i >= absoluteMarginTop; i--) {
       if (i >= absoluteMarginTop + count) {
-        lines[i] = lines[i - count];
+        // 与 `_scrollUpFullWidth` 同一个坑：`lines[i] = lines[i - count]` 让
+        // 源槽仍指着同一行，同一行对象占两个槽；随后覆盖源槽会把刚搬走的行注销，
+        // 它上面的锚点全部失效，之后再上滚去搬这个已注销的行就抛异常（debug 下
+        // 断言 attached，release 下 `_owner!` 空指针）。`move` 会清空源槽。
+        // 从下往上搬：目标槽要么是滚出滚动区的行（本来就该注销），要么已被
+        // 前一次搬空。
+        lines.move(i - count, i);
       } else {
         lines[i] = _newEmptyLine();
       }
@@ -1556,7 +1562,9 @@ class Buffer {
 
     for (var i = 0; i < linesToMove; i++) {
       final index = absoluteCursorY + i;
-      lines[index] = lines[index + count];
+      // 同 `_scrollDownFullWidth`：用 `move` 搬，别让同一行占两个槽。从上往下
+      // 搬：目标槽要么是被删的行（本来就该注销），要么已被前一次搬空。
+      lines.move(index + count, index);
     }
 
     for (var i = 0; i < count; i++) {

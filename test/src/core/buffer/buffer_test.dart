@@ -652,4 +652,201 @@ void main() {
       expect(last(terminal).toString(), 'next');
     });
   });
+
+  group('moving lines down or up keeps them attached', () {
+    // 12 行的屏，第 n 行写着 rn；滚动区（若设）是第 5..10 行。
+    Terminal labelled({bool altBuffer = true}) {
+      final terminal = Terminal(maxLines: 1000)..resize(20, 12);
+      if (altBuffer) terminal.write('\x1b[?1049h');
+      for (var row = 1; row <= 12; row++) {
+        terminal.write('\x1b[$row;1Hr$row');
+      }
+      return terminal;
+    }
+
+    List<String> screen(Terminal terminal) {
+      final lines = terminal.buffer.lines;
+      final top = lines.length - terminal.viewHeight;
+      return [for (var y = top; y < lines.length; y++) lines[y].toString()];
+    }
+
+    int rowY(Terminal terminal, int row) =>
+        terminal.buffer.lines.length - terminal.viewHeight + row - 1;
+
+    // 每个槽里的行都挂着、序号就是槽号、没有哪一行同时占着两个槽。
+    void expectLinesIntact(Terminal terminal) {
+      final lines = terminal.buffer.lines;
+      final seen = Set<BufferLine>.identity();
+      for (var y = 0; y < lines.length; y++) {
+        final line = lines[y];
+        expect(line.attached, isTrue, reason: 'line $y is detached');
+        expect(line.index, y, reason: 'line $y thinks it is elsewhere');
+        expect(seen.add(line), isTrue, reason: 'line $y sits in two slots');
+      }
+    }
+
+    const untouchedTop = ['r1', 'r2', 'r3', 'r4'];
+    const untouchedBottom = ['r11', 'r12'];
+
+    test(
+        'reverse index at the top margin, then a line feed at the bottom '
+        'margin (htop)', () {
+      final terminal = labelled();
+
+      terminal.write('\x1b[5;10r\x1b[5;1H\x1bM');
+      expect(screen(terminal), [
+        ...untouchedTop,
+        '', 'r5', 'r6', 'r7', 'r8', 'r9', //
+        ...untouchedBottom,
+      ]);
+      expectLinesIntact(terminal);
+
+      // 修之前：debug 下这里断言 attached 失败，release 下 `_owner!` 空指针。
+      terminal.write('\x1b[10;1H\n');
+      expect(screen(terminal), [
+        ...untouchedTop,
+        'r5', 'r6', 'r7', 'r8', 'r9', '', //
+        ...untouchedBottom,
+      ]);
+      expectLinesIntact(terminal);
+    });
+
+    test('the same on the main buffer', () {
+      final terminal = labelled(altBuffer: false);
+
+      terminal.write('\x1b[5;10r\x1b[5;1H\x1bM\x1b[10;1H\n');
+
+      expect(screen(terminal), [
+        ...untouchedTop,
+        'r5', 'r6', 'r7', 'r8', 'r9', '', //
+        ...untouchedBottom,
+      ]);
+      expectLinesIntact(terminal);
+    });
+
+    test('scroll down (SD) by two, then scroll up (SU) by two', () {
+      final terminal = labelled();
+
+      terminal.write('\x1b[5;10r\x1b[2T');
+      expect(screen(terminal), [
+        ...untouchedTop,
+        '', '', 'r5', 'r6', 'r7', 'r8', //
+        ...untouchedBottom,
+      ]);
+
+      terminal.write('\x1b[2S');
+      expect(screen(terminal), [
+        ...untouchedTop,
+        'r5', 'r6', 'r7', 'r8', '', '', //
+        ...untouchedBottom,
+      ]);
+      expectLinesIntact(terminal);
+    });
+
+    test('scrolling down by more lines than the region holds blanks it', () {
+      final terminal = labelled();
+
+      terminal.write('\x1b[5;10r\x1b[9T\x1b[10;1H\n');
+
+      expect(screen(terminal), [
+        ...untouchedTop,
+        '', '', '', '', '', '', //
+        ...untouchedBottom,
+      ]);
+      expectLinesIntact(terminal);
+    });
+
+    test('delete lines (DL), then a line feed at the bottom margin', () {
+      final terminal = labelled();
+
+      terminal.write('\x1b[5;10r\x1b[6;1H\x1b[2M');
+      expect(screen(terminal), [
+        ...untouchedTop,
+        'r5', 'r8', 'r9', 'r10', '', '', //
+        ...untouchedBottom,
+      ]);
+      expectLinesIntact(terminal);
+
+      terminal.write('\x1b[10;1H\n');
+      expect(screen(terminal), [
+        ...untouchedTop,
+        'r8', 'r9', 'r10', '', '', '', //
+        ...untouchedBottom,
+      ]);
+      expectLinesIntact(terminal);
+    });
+
+    test(
+        'no margins: reverse index at the top, then a line feed at the '
+        'bottom (less: k then j)', () {
+      final terminal = labelled();
+
+      terminal.write('\x1b[1;1H\x1bM\x1b[12;1H\n');
+
+      expect(screen(terminal), [
+        for (var row = 1; row <= 11; row++) 'r$row',
+        '',
+      ]);
+      expectLinesIntact(terminal);
+    });
+
+    test('insert lines (IL), then a line feed at the bottom margin', () {
+      final terminal = labelled();
+
+      terminal.write('\x1b[5;10r\x1b[5;1H\x1b[2L\x1b[10;1H\n');
+
+      expect(screen(terminal), [
+        ...untouchedTop,
+        '', 'r5', 'r6', 'r7', 'r8', '', //
+        ...untouchedBottom,
+      ]);
+      expectLinesIntact(terminal);
+    });
+
+    test('scrolling by zero lines leaves the region alone', () {
+      final terminal = labelled();
+      terminal.write('\x1b[5;10r');
+      final before = screen(terminal);
+
+      terminal.scrollDown(0);
+      terminal.scrollUp(0);
+
+      expect(screen(terminal), before);
+      expectLinesIntact(terminal);
+    });
+
+    test('anchors move with the lines a scroll down moves', () {
+      final terminal = labelled();
+      final inRegion = terminal.buffer.createAnchor(0, rowY(terminal, 7));
+      final scrolledOut = terminal.buffer.createAnchor(0, rowY(terminal, 10));
+      final below = terminal.buffer.createAnchor(0, rowY(terminal, 11));
+
+      terminal.write('\x1b[5;10r\x1b[5;1H\x1bM');
+
+      expect(inRegion.attached, isTrue);
+      expect(inRegion.y, rowY(terminal, 8));
+      expect(terminal.buffer.lines[inRegion.y].toString(), 'r7');
+      expect(scrolledOut.attached, isFalse);
+      expect(below.y, rowY(terminal, 11));
+
+      terminal.write('\x1b[10;1H\n');
+
+      expect(inRegion.attached, isTrue);
+      expect(inRegion.y, rowY(terminal, 7));
+      expect(terminal.buffer.lines[inRegion.y].toString(), 'r7');
+    });
+
+    test('anchors move with the lines delete lines pulls up', () {
+      final terminal = labelled();
+      final pulledUp = terminal.buffer.createAnchor(0, rowY(terminal, 9));
+      final deleted = terminal.buffer.createAnchor(0, rowY(terminal, 6));
+
+      terminal.write('\x1b[5;10r\x1b[6;1H\x1b[2M');
+
+      expect(pulledUp.attached, isTrue);
+      expect(pulledUp.y, rowY(terminal, 7));
+      expect(terminal.buffer.lines[pulledUp.y].toString(), 'r9');
+      expect(deleted.attached, isFalse);
+    });
+  });
 }

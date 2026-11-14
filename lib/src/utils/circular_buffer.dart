@@ -59,7 +59,12 @@ class IndexAwareCircularBuffer<T extends IndexedItem> {
   /// stays in the list: plain assignment leaves the source slot pointing at the
   /// moved element, so a later write to that slot detaches it — invalidating
   /// every [CellAnchor] that referenced it.
-  void move(int fromIndex, int toIndex) => _moveChild(fromIndex, toIndex);
+  void move(int fromIndex, int toIndex) {
+    // 原地搬（滚 0 行）什么都不用做；交给 `_moveChild` 反而会先把目标槽里的
+    // 元素（就是它自己）注销、再对已注销的元素调 `_move`，断言失败。
+    if (fromIndex == toIndex) return;
+    _moveChild(fromIndex, toIndex);
+  }
 
   /// Gets the element at the specified [index] in the list.
   @pragma('vm:prefer-inline')
