@@ -22,6 +22,7 @@ class CustomTextEdit extends StatefulWidget {
     this.inputAction = TextInputAction.newline,
     this.keyboardAppearance = Brightness.light,
     this.deleteDetection = false,
+    this.enableSuggestions = false,
   }) : viewId = viewId ?? PlatformDispatcher.instance.implicitView?.viewId {
     if (this.viewId == null) {
       throw Exception('Cannot open input connection without a valid viewId.');
@@ -56,6 +57,10 @@ class CustomTextEdit extends StatefulWidget {
   /// keyboard has something to delete when nothing has been typed yet and
   /// Backspace still reaches the terminal.
   final bool deleteDetection;
+
+  /// Whether the input method may show suggestions; see
+  /// `TerminalView.enableSuggestions`. Read when the input connection opens.
+  final bool enableSuggestions;
 
   final int? viewId;
 
@@ -210,7 +215,7 @@ class CustomTextEditState extends State<CustomTextEdit>
         inputAction: widget.inputAction,
         keyboardAppearance: widget.keyboardAppearance,
         autocorrect: false,
-        enableSuggestions: false,
+        enableSuggestions: widget.enableSuggestions,
         enableIMEPersonalizedLearning: false,
         // Changes come as deltas: in a whole new value a replacement (a
         // suggestion, a committed composition) cannot be told from typing.
