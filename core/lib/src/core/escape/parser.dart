@@ -133,24 +133,19 @@ class EscapeParser {
         // that ends a line, read straight from the current block.
         final data = _queue.currentBlock;
         final start = _queue.offsetInCurrentBlock;
-        // A run that starts outside ASCII, a Cyrillic line or a box drawn with
-        // its dashes, goes in one piece too to a handler that takes it; else
-        // every such letter goes down the slow path, one writeChar at a time.
-        final narrowHandler = _narrowHandler;
-        final runLength = _queue.printableRunLengthAt(
-          data,
-          start,
-          narrow: narrowHandler != null,
-        );
-        if (runLength > 0) {
+        // The ASCII scan is written out here rather than called: it runs
+        // three times a line (the text, then the CR and the LF that end it),
+        // and a call each time costs a plain ASCII flood a few percent.
+        var end = start;
+        while (end < data.length) {
+          final codeUnit = data.codeUnitAt(end);
+          if (codeUnit < 0x20 || codeUnit > 0x7e) break;
+          end++;
+        }
+        if (end > start) {
           tokenBegin = _queue.totalConsumed;
-          final outsideAscii = _queue.runStartsOutsideAscii;
-          _queue.skipCodeUnitsInCurrentBlock(runLength);
-          if (narrowHandler != null && outsideAscii) {
-            narrowHandler.writeNarrowText(data, start, start + runLength);
-          } else {
-            textHandler.writeText(data, start, start + runLength);
-          }
+          _queue.skipCodeUnitsInCurrentBlock(end - start);
+          textHandler.writeText(data, start, end);
           continue;
         }
         final codeUnit = data.codeUnitAt(start);
@@ -164,14 +159,30 @@ class EscapeParser {
           }
           continue;
         }
-        final wideHandler = _wideHandler;
-        if (wideHandler != null && codeUnit > 0x11ff) {
-          final wideLength = ByteConsumer.wideRunLengthAt(data, start);
-          if (wideLength > 0) {
-            tokenBegin = _queue.totalConsumed;
-            _queue.skipCodeUnitsInCurrentBlock(wideLength);
-            wideHandler.writeWideText(data, start, start + wideLength);
-            continue;
+        if (codeUnit >= 0xa0) {
+          // A run that starts outside ASCII, a Cyrillic line or a box drawn
+          // with its dashes, goes in one piece too to a handler that takes
+          // it; else every such letter goes down the slow path, one
+          // writeChar at a time.
+          final narrowHandler = _narrowHandler;
+          if (narrowHandler != null) {
+            final narrowLength = ByteConsumer.narrowRunLengthAt(data, start);
+            if (narrowLength > 0) {
+              tokenBegin = _queue.totalConsumed;
+              _queue.skipCodeUnitsInCurrentBlock(narrowLength);
+              narrowHandler.writeNarrowText(data, start, start + narrowLength);
+              continue;
+            }
+          }
+          final wideHandler = _wideHandler;
+          if (wideHandler != null && codeUnit > 0x11ff) {
+            final wideLength = ByteConsumer.wideRunLengthAt(data, start);
+            if (wideLength > 0) {
+              tokenBegin = _queue.totalConsumed;
+              _queue.skipCodeUnitsInCurrentBlock(wideLength);
+              wideHandler.writeWideText(data, start, start + wideLength);
+              continue;
+            }
           }
         }
       }

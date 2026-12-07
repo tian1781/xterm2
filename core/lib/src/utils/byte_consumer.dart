@@ -153,6 +153,17 @@ class ByteConsumer {
         data.codeUnitAt(offset) < 0xa0) {
       return offset - begin;
     }
+    final length = narrowRunLengthAt(data, begin);
+    _runStartsOutsideAscii = length > 0;
+    return length;
+  }
+
+  /// The length of the run in [data] from [begin], which starts at or above
+  /// U+00A0, of characters one cell wide, ASCII or not, each a whole UTF-16
+  /// code unit: the part of [printableRunLength] past its ASCII scan, for a
+  /// caller that scans the ASCII itself.
+  static int narrowRunLengthAt(String data, int begin) {
+    var offset = begin;
     while (offset < data.length) {
       final codeUnit = data.codeUnitAt(offset);
       if (codeUnit >= 0x20 && codeUnit <= 0x7e) {
@@ -166,7 +177,6 @@ class ByteConsumer {
       }
       offset++;
     }
-    _runStartsOutsideAscii = offset > begin;
     return offset - begin;
   }
 
