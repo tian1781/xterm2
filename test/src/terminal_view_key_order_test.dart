@@ -346,6 +346,22 @@ void main() {
       await tester.pump(const Duration(milliseconds: 10));
       expect(output, ['a', '\r']);
     }, variant: linux);
+
+    testWidgets('another key handed over does not put the wait off', (
+      tester,
+    ) async {
+      final output = await pumpTerminal(tester);
+
+      await typeKey(tester, LogicalKeyboardKey.keyA, 'a');
+      await pressKey(tester, LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 40));
+      // Keys handed over this fast, behind one swallowed, would otherwise
+      // hold the Enter back for as long as they keep coming.
+      await typeKey(tester, LogicalKeyboardKey.keyB, 'b');
+      await tester.pump(const Duration(milliseconds: 15));
+
+      expect(output, ['\r']);
+    }, variant: linux);
   });
 
   group('what waits goes at once', () {

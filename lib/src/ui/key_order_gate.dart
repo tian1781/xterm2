@@ -27,10 +27,19 @@ class KeyOrderGate {
   ///
   /// The answer to a key takes two hops between the framework's thread and
   /// the platform's, plus a round trip to an input method running as its own
-  /// process (IBus, Fcitx): a few milliseconds, a frame or two when the
-  /// platform's thread is busy drawing a flood of output. An input method
-  /// that swallows a key never answers it, and what waits behind it is sent
-  /// this late; 50 ms is not felt on an Enter.
+  /// process (IBus, Fcitx): a few milliseconds. Linux's engine runs the UI
+  /// thread on the platform thread by default (`fl_engine.cc`; CloverTerm's
+  /// runner keeps that), so any stall on the Dart side between a key and its
+  /// answer, such as parsing a flood of output or a long frame, delays the
+  /// answer as much. A stall longer than this sends what waits early, as
+  /// without the gate, only far more rarely. An input method that swallows a
+  /// key never answers it, and what waits behind it is sent this late; 50 ms
+  /// is not felt on an Enter.
+  ///
+  /// The wait runs from the earliest key not answered yet. Handing over
+  /// another key does not restart it, or keys handed over faster than this,
+  /// behind a key that was swallowed, would hold everything back until they
+  /// stop.
   static const defaultTimeout = Duration(milliseconds: 50);
 
   final Duration timeout;
