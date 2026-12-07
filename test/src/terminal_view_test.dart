@@ -194,6 +194,61 @@ void main() {
     expect(await picture(), isNot(whole));
   });
 
+  // CloverTerm fork: a line mask shows at once (deps-upgrade#09).
+  testWidgets(
+      'a line mask put on or taken off under synchronized output shows in '
+      'the next frame', (tester) async {
+    final shot = GlobalKey();
+    // The test font draws every glyph as a box except `p`, which has a
+    // descender: a masked `p` is drawn as a box.
+    final terminal = Terminal()..write('pppp');
+    final mask = TerminalPaintExtension(lineMask: (line) => const [0, 4]);
+    Future<void> pumpView(TerminalPaintExtension? extension) {
+      return tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RepaintBoundary(
+              key: shot,
+              child: TerminalView(terminal, paintExtension: extension),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Future<List<int>> picture() async {
+      final boundary =
+          shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+      final bytes = await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        final data = await image.toByteData();
+        image.dispose();
+        return data!.buffer.asUint8List();
+      });
+      return bytes!;
+    }
+
+    await pumpView(mask);
+    final masked = await picture();
+    await pumpView(null);
+    final plain = await picture();
+    expect(masked, isNot(plain));
+
+    // A program redrawing under mode 2026: the frame kept is the plain one.
+    terminal.write('\x1b[?2026h');
+    await tester.pump();
+    expect(await picture(), plain);
+
+    await pumpView(mask);
+    expect(await picture(), masked, reason: 'not the plain frame kept');
+
+    await pumpView(null);
+    expect(await picture(), plain, reason: 'not the masked frame kept');
+
+    terminal.write('\x1b[?2026l');
+    await tester.pump();
+  });
+
   testWidgets(
       'a rounded corner meets its line on the same pixels between '
       'physical pixels', (tester) async {

@@ -185,6 +185,12 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _paintExtension = value;
     _painter.cellForegroundFilter = value?.cellForegroundFilter;
     if (attached) _paintExtension?.repaint?.addListener(markNeedsPaint);
+    // The frame kept for a synchronized update was painted with the old
+    // extension. A mask put on to hide what is on screen must not wait for
+    // the update to end, so the next paint draws the buffer as it is.
+    //
+    // CloverTerm fork: a line mask shows at once (deps-upgrade#09).
+    _dropWholeFrame();
     markNeedsPaint();
   }
 
@@ -428,8 +434,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   void dispose() {
     _stopCursorBlinking();
     _stopTextBlinking();
-    _wholeFrame?.picture.dispose();
-    _wholeFrame = null;
+    _dropWholeFrame();
     _painter.dispose();
     super.dispose();
   }
@@ -869,6 +874,11 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   // would show half of it. Every paint is kept, and until the update ends the
   // last whole one is drawn again.
   ({Picture picture, Size size, Terminal terminal})? _wholeFrame;
+
+  void _dropWholeFrame() {
+    _wholeFrame?.picture.dispose();
+    _wholeFrame = null;
+  }
 
   Picture _frame() {
     final whole = _wholeFrame;
