@@ -118,6 +118,7 @@ class TerminalView extends StatefulWidget {
     this.alwaysShowCursor = false,
     this.paintExtension,
     this.deleteDetection = false,
+    this.enableSuggestions = false,
     this.shortcuts,
     this.onKeyEvent,
     this.readOnly = false,
@@ -233,6 +234,17 @@ class TerminalView extends StatefulWidget {
   /// emit hardware delete event. Prefered on mobile platforms. [false] by
   /// default.
   final bool deleteDetection;
+
+  /// Whether the input method may show suggestions (the word strip above the
+  /// keyboard). [false] by default. Autocorrect and personalized learning stay
+  /// off either way.
+  ///
+  /// Only Android reads it, and there `false` costs more than the strip: the
+  /// engine adds `TYPE_TEXT_VARIATION_VISIBLE_PASSWORD` along with
+  /// `TYPE_TEXT_FLAG_NO_SUGGESTIONS`, so input methods take the terminal for a
+  /// password field, and some of them do not offer their Chinese, Japanese or
+  /// Korean layouts there. Read when the input connection opens.
+  final bool enableSuggestions;
 
   /// Shortcuts for this terminal. This has higher priority than input handler
   /// of the terminal If not provided, [defaultTerminalShortcuts] will be used.
@@ -516,6 +528,7 @@ class TerminalViewState extends State<TerminalView> {
         inputType: widget.keyboardType,
         keyboardAppearance: widget.keyboardAppearance,
         deleteDetection: widget.deleteDetection,
+        enableSuggestions: widget.enableSuggestions,
         onInsert: _onInsert,
         onDelete: () {
           _scrollToBottom();

@@ -44,6 +44,50 @@ void main() {
     terminal.dispose();
   });
 
+  group('TerminalView input configuration', () {
+    Future<Map> inputConfiguration(WidgetTester tester, Widget view) async {
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: view)));
+      await tester.pump();
+      final setClient = tester.testTextInput.log.lastWhere(
+        (call) => call.method == 'TextInput.setClient',
+      );
+      return (setClient.arguments as List)[1] as Map;
+    }
+
+    testWidgets('turns suggestions off by default', (tester) async {
+      final config = await inputConfiguration(
+        tester,
+        TerminalView(Terminal(), autofocus: true),
+      );
+
+      expect(config['enableSuggestions'], isFalse);
+      expect(config['autocorrect'], isFalse);
+      expect(config['enableIMEPersonalizedLearning'], isFalse);
+      expect(
+          (config['inputType'] as Map)['name'], 'TextInputType.emailAddress');
+    });
+
+    testWidgets('passes enableSuggestions and keyboardType on', (
+      tester,
+    ) async {
+      final config = await inputConfiguration(
+        tester,
+        TerminalView(
+          Terminal(),
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          enableSuggestions: true,
+        ),
+      );
+
+      expect(config['enableSuggestions'], isTrue);
+      expect((config['inputType'] as Map)['name'], 'TextInputType.url');
+      // Suggestions do not bring autocorrect or learning back.
+      expect(config['autocorrect'], isFalse);
+      expect(config['enableIMEPersonalizedLearning'], isFalse);
+    });
+  });
+
   testWidgets('explicit blink overrides the application mode', (tester) async {
     final terminal = Terminal();
     await tester.pumpWidget(MaterialApp(

@@ -21,6 +21,7 @@ class CustomTextEdit extends StatefulWidget {
     this.inputAction = TextInputAction.newline,
     this.keyboardAppearance = Brightness.light,
     this.deleteDetection = false,
+    this.enableSuggestions = false,
   });
 
   final Widget child;
@@ -52,6 +53,10 @@ class CustomTextEdit extends StatefulWidget {
   final Brightness keyboardAppearance;
 
   final bool deleteDetection;
+
+  /// Whether the input method may show suggestions; see
+  /// `TerminalView.enableSuggestions`. Read when the input connection opens.
+  final bool enableSuggestions;
 
   /// The view text input goes to; null for the one this widget is drawn
   /// in, which may be another window's than the app's first.
@@ -209,7 +214,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
         inputAction: widget.inputAction,
         keyboardAppearance: widget.keyboardAppearance,
         autocorrect: false,
-        enableSuggestions: false,
+        enableSuggestions: widget.enableSuggestions,
         enableIMEPersonalizedLearning: false,
       );
 
