@@ -65,6 +65,11 @@ void main() {
       expect(config['enableIMEPersonalizedLearning'], isFalse);
       expect(
           (config['inputType'] as Map)['name'], 'TextInputType.emailAddress');
+      // Changes come as deltas, and with a soft keyboard's text kept while a
+      // word is typed iOS must not turn `--` or quotes into typography.
+      expect(config['enableDeltaModel'], isTrue);
+      expect(config['smartDashesType'], '0');
+      expect(config['smartQuotesType'], '0');
     });
 
     testWidgets('passes enableSuggestions and keyboardType on', (

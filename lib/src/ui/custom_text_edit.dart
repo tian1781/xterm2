@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:xterm2/src/ui/text_input_tracker.dart';
+
 class CustomTextEdit extends StatefulWidget {
   CustomTextEdit({
     super.key,
@@ -52,6 +54,10 @@ class CustomTextEdit extends StatefulWidget {
 
   final Brightness keyboardAppearance;
 
+  /// Keeps two spaces before the cursor in the platform's text, so that the
+  /// keyboard has something to delete when nothing has been typed yet and
+  /// Backspace still reaches the terminal. What a soft keyboard types is then
+  /// followed as deltas by a [TextInputTracker].
   final bool deleteDetection;
 
   /// Whether the input method may show suggestions; see
@@ -70,6 +76,27 @@ class CustomTextEditState extends State<CustomTextEdit> {
   TextInputConnection? _connection;
 
   _TerminalTextInputClient? _client;
+
+  /// Whether the platform's changes are followed as deltas by [_tracker]:
+  /// for a soft keyboard ([CustomTextEdit.deleteDetection]), whose
+  /// suggestions replace the word being typed and whose Backspace comes as a
+  /// change of the text. Elsewhere the deltas are put back together into the
+  /// value the platform would otherwise send, which goes the usual way.
+  //
+  // CloverTerm fork: soft keyboard input as deltas (pain-points#22).
+  bool get _followsDeltas => widget.deleteDetection;
+
+  /// Follows the platform's editing value on the [_followsDeltas] path and
+  /// works out what the terminal has to receive. [_currentEditingState] is
+  /// kept equal to its value.
+  late var _tracker = TextInputTracker(_initEditingState);
+
+  /// A reset of [_tracker] that waits for the composition in progress to end.
+  var _resetPending = false;
+
+  /// What [CustomTextEdit.onComposing] was last told on the [_followsDeltas]
+  /// path.
+  String? _trackedComposingText;
 
   @override
   void initState() {
@@ -147,9 +174,29 @@ class CustomTextEditState extends State<CustomTextEdit> {
     }
   }
 
+  /// Sets the platform's editing value. On the [_followsDeltas] path its
+  /// text counts as already received by the terminal.
   void setEditingState(TextEditingValue value) {
+    if (_followsDeltas) {
+      _resetPending = false;
+      _tracker.reset(value);
+    }
     _currentEditingState = value;
     _connection?.setEditingState(value);
+  }
+
+  /// Tells that the terminal received input that did not come from the input
+  /// method (a key on the screen, a paste).
+  ///
+  /// What a soft keyboard has typed so far may no longer be what the
+  /// terminal shows, so it must not be offered for replacement: the
+  /// platform's text goes back to the initial value, after the composition in
+  /// progress (if any) has ended. Only the [_followsDeltas] path keeps such
+  /// text; elsewhere this does nothing.
+  void resetEditingState() {
+    if (_followsDeltas) {
+      _resetWhenPossible();
+    }
   }
 
   void setEditableRect(Rect rect, Rect caretRect) {
@@ -216,6 +263,14 @@ class CustomTextEditState extends State<CustomTextEdit> {
         autocorrect: false,
         enableSuggestions: widget.enableSuggestions,
         enableIMEPersonalizedLearning: false,
+        // Changes come as deltas: in a whole new value a replacement (a
+        // suggestion, a committed composition) cannot be told from typing.
+        enableDeltaModel: true,
+        // A soft keyboard's text is kept while a word is typed, so iOS would
+        // see `--` and straight quotes and turn them into a dash and curly
+        // quotes.
+        smartDashesType: SmartDashesType.disabled,
+        smartQuotesType: SmartQuotesType.disabled,
       );
 
       final client = _TerminalTextInputClient(this);
@@ -228,7 +283,12 @@ class CustomTextEditState extends State<CustomTextEdit> {
 
       _currentEditingState = _initEditingState;
       _sent = '';
+      _tracker = TextInputTracker(_initEditingState);
+      _resetPending = false;
       _connection!.setEditingState(_initEditingState);
+      if (_followsDeltas) {
+        _updateTrackedComposingText();
+      }
     }
   }
 
@@ -298,6 +358,12 @@ class CustomTextEditState extends State<CustomTextEdit> {
   }
 
   void _updateEditingValue(TextEditingValue value) {
+    if (_followsDeltas) {
+      // A platform that does not report deltas.
+      _sendTracked(_tracker.applyValue(value));
+      return;
+    }
+
     _currentEditingState = value;
 
     if (!_keepsEditingText) {
@@ -351,6 +417,67 @@ class CustomTextEditState extends State<CustomTextEdit> {
     }
   }
 
+  void _updateEditingValueWithDeltas(List<TextEditingDelta> deltas) {
+    if (_followsDeltas) {
+      _sendTracked(_tracker.applyDeltas(deltas));
+      return;
+    }
+
+    // The deltas stand in for the whole value the platform would send
+    // without the delta model, and that value goes the way it always did.
+    if (deltas.isEmpty) {
+      return;
+    }
+    var value = _currentEditingState;
+    for (final delta in deltas) {
+      value = delta.apply(value);
+    }
+    _updateEditingValue(value);
+  }
+
+  /// Sends what [_tracker] worked out, then puts the platform's text back
+  /// if a word or line was finished.
+  void _sendTracked(List<TextInputEdit> edits) {
+    _currentEditingState = _tracker.value;
+    for (final edit in edits) {
+      for (var i = 0; i < edit.backspaces; i++) {
+        widget.onDelete();
+      }
+      if (edit.text.isNotEmpty) {
+        widget.onInsert(edit.text);
+      }
+    }
+    _updateTrackedComposingText();
+    if (_resetPending || _tracker.wantsReset) {
+      _resetWhenPossible();
+    }
+  }
+
+  void _resetWhenPossible() {
+    if (_tracker.isComposing) {
+      _resetPending = true;
+      return;
+    }
+    _resetPending = false;
+    if (_tracker.value == _tracker.initialValue) {
+      return;
+    }
+    _tracker.reset();
+    _currentEditingState = _tracker.value;
+    if (hasInputConnection) {
+      _connection!.setEditingState(_tracker.value);
+    }
+  }
+
+  void _updateTrackedComposingText() {
+    final text = _tracker.composingText;
+    if (text == _trackedComposingText) {
+      return;
+    }
+    _trackedComposingText = text;
+    widget.onComposing(text);
+  }
+
   /// Sends what [committed] adds to the text sent already, after a delete
   /// for each character of that text it no longer has.
   void _sendCommitted(String committed) {
@@ -377,6 +504,11 @@ class CustomTextEditState extends State<CustomTextEdit> {
   }
 
   void _resetEditingState() {
+    if (_followsDeltas) {
+      _resetWhenPossible();
+      return;
+    }
+
     _sent = '';
     if (_currentEditingState.text == _initEditingState.text) {
       return;
@@ -389,6 +521,17 @@ class CustomTextEditState extends State<CustomTextEdit> {
   /// Drops what the input method was composing, unsent, as the terminal
   /// loses the keyboard.
   void _discardComposing() {
+    if (_followsDeltas) {
+      _tracker = TextInputTracker(_initEditingState);
+      _resetPending = false;
+      _sent = '';
+      _currentEditingState = _initEditingState;
+      if (mounted) {
+        _updateTrackedComposingText();
+      }
+      return;
+    }
+
     final composing = _currentEditingState.composing;
     if (composing.isValid && !composing.isCollapsed) {
       widget.onComposing(null);
@@ -410,6 +553,14 @@ class CustomTextEditState extends State<CustomTextEdit> {
 
   void _performAction(TextInputAction action) {
     widget.onAction(action);
+    if (_followsDeltas) {
+      if (action == TextInputAction.newline) {
+        _tracker.expectNewlineEcho();
+      }
+      // The line is done.
+      _resetWhenPossible();
+      return;
+    }
     if (_keepsEditingText) {
       _resetEditingState();
     }
@@ -425,7 +576,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
 /// Hands what the platform's text input does to a [CustomTextEditState],
 /// until [detach]: after that every call does nothing and it holds
 /// nothing of the terminal.
-class _TerminalTextInputClient with TextInputClient {
+class _TerminalTextInputClient with TextInputClient, DeltaTextInputClient {
   _TerminalTextInputClient(this._state);
 
   CustomTextEditState? _state;
@@ -444,6 +595,11 @@ class _TerminalTextInputClient with TextInputClient {
   @override
   void updateEditingValue(TextEditingValue value) {
     _state?._updateEditingValue(value);
+  }
+
+  @override
+  void updateEditingValueWithDeltas(List<TextEditingDelta> textEditingDeltas) {
+    _state?._updateEditingValueWithDeltas(textEditingDeltas);
   }
 
   @override

@@ -230,8 +230,12 @@ class TerminalView extends StatefulWidget {
   /// Application-owned graphics painted within the terminal viewport.
   final TerminalPaintExtension? paintExtension;
 
-  /// Workaround to detect delete key for platforms and IMEs that does not
-  /// emit hardware delete event. Prefered on mobile platforms. [false] by
+  /// Keeps two spaces before the cursor in the input method's text, so that
+  /// Backspace on a soft keyboard reaches the terminal even when nothing has
+  /// been typed yet: keyboards that report a deletion as a change of the text
+  /// rather than as a key event have nothing to delete otherwise. What a soft
+  /// keyboard types is then followed as deltas, so that a suggestion can
+  /// replace the word being typed. Preferred on mobile platforms. [false] by
   /// default.
   final bool deleteDetection;
 
@@ -293,6 +297,9 @@ class TerminalViewState extends State<TerminalView> {
 
   String? _composingText;
 
+  /// Above zero while what the input method typed is being sent.
+  var _sendingTextInput = 0;
+
   int? _hoveredHyperlinkId;
 
   var _hyperlinkModifierPressed = false;
@@ -333,6 +340,7 @@ class TerminalViewState extends State<TerminalView> {
     _installColorQuery(widget.terminal);
     _installColorSchemeQuery(widget.terminal);
     _installClipboardHandlers(widget.terminal);
+    widget.terminal.addInputListener(_onTerminalInput);
     HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
     super.initState();
   }
@@ -343,9 +351,11 @@ class TerminalViewState extends State<TerminalView> {
       _removeColorQuery(oldWidget.terminal);
       _removeColorSchemeQuery(oldWidget.terminal);
       _removeClipboardHandlers(oldWidget.terminal);
+      oldWidget.terminal.removeInputListener(_onTerminalInput);
       _installColorQuery(widget.terminal);
       _installColorSchemeQuery(widget.terminal);
       _installClipboardHandlers(widget.terminal);
+      widget.terminal.addInputListener(_onTerminalInput);
     }
     if (oldWidget.focusNode != widget.focusNode) {
       _focusNode.removeListener(_reportFocusChange);
@@ -379,6 +389,7 @@ class TerminalViewState extends State<TerminalView> {
     _removeColorQuery(widget.terminal);
     _removeColorSchemeQuery(widget.terminal);
     _removeClipboardHandlers(widget.terminal);
+    widget.terminal.removeInputListener(_onTerminalInput);
     HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
     _focusNode.removeListener(_reportFocusChange);
     if (widget.focusNode == null) {
@@ -529,20 +540,20 @@ class TerminalViewState extends State<TerminalView> {
         keyboardAppearance: widget.keyboardAppearance,
         deleteDetection: widget.deleteDetection,
         enableSuggestions: widget.enableSuggestions,
-        onInsert: _onInsert,
-        onDelete: () {
+        onInsert: (text) => _sendTextInput(() => _onInsert(text)),
+        onDelete: () => _sendTextInput(() {
           _scrollToBottom();
           widget.terminal.keyInput(TerminalKey.backspace);
-        },
+        }),
         onComposing: _onComposing,
-        onAction: (action) {
+        onAction: (action) => _sendTextInput(() {
           _scrollToBottom();
           // Android sends TextInputAction.newline when the user presses the virtual keyboard's enter key.
           if (action == TextInputAction.done ||
               action == TextInputAction.newline) {
             widget.terminal.keyInput(TerminalKey.enter);
           }
-        },
+        }),
         onKeyEvent: _handleKeyEvent,
         onSelector: _onSelector,
         readOnly: widget.readOnly,
@@ -719,6 +730,24 @@ class TerminalViewState extends State<TerminalView> {
 
   bool get hasInputConnection {
     return _customTextEditKey.currentState?.hasInputConnection == true;
+  }
+
+  void _sendTextInput(void Function() send) {
+    _sendingTextInput++;
+    try {
+      send();
+    } finally {
+      _sendingTextInput--;
+    }
+  }
+
+  /// The terminal received input. Unless it came from the input method, the
+  /// line the input method was typing into has changed under it.
+  //
+  // CloverTerm fork: soft keyboard input as deltas (pain-points#22).
+  void _onTerminalInput() {
+    if (_sendingTextInput > 0) return;
+    _customTextEditKey.currentState?.resetEditingState();
   }
 
   void _onInsert(String text) {

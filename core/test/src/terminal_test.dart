@@ -3535,6 +3535,35 @@ void main() {
     expect(output, ['\x1bP1\$r>4;1m\x1b\\', '\x1bP1\$r>4;0m\x1b\\']);
   });
 
+  // CloverTerm fork：手机输入框靠它得知终端从别处收到了输入（pain-points#22）。
+  test('input listeners hear user input, not what the terminal answers', () {
+    final output = <String>[];
+    final heard = <String>[];
+    final terminal = Terminal(onOutput: output.add);
+    void listener() => heard.add(output.last);
+    terminal.addInputListener(listener);
+
+    terminal.keyInput(TerminalKey.tab);
+    terminal.charInput('c'.codeUnitAt(0), ctrl: true);
+    terminal.textInput('ls');
+    terminal.paste('a\nb');
+    // A key the terminal has nothing to send for, and an answer to a query.
+    terminal.keyInput(TerminalKey.none);
+    terminal.write('\x1b[6n');
+
+    expect(heard, ['\t', '\x03', 'ls', 'a\rb']);
+    expect(output.last, '\x1b[1;1R');
+
+    terminal.removeInputListener(listener);
+    terminal.textInput('x');
+    expect(heard, hasLength(4));
+
+    terminal.addInputListener(listener);
+    terminal.dispose();
+    terminal.textInput('y');
+    expect(heard, hasLength(4));
+  });
+
   test('Terminal reports title mode status strings', () {
     final output = <String>[];
     final terminal = Terminal(onOutput: output.add);
