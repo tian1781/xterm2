@@ -10,6 +10,7 @@ import 'package:xterm2/src/ui/controller.dart';
 import 'package:xterm2/src/ui/custom_text_edit.dart';
 import 'package:xterm2/src/ui/gesture/gesture_handler.dart';
 import 'package:xterm2/src/ui/input_map.dart';
+import 'package:xterm2/src/ui/key_order_gate.dart';
 import 'package:xterm2/src/ui/keyboard_listener.dart';
 import 'package:xterm2/src/ui/keyboard_visibility.dart';
 import 'package:xterm2/src/ui/kitty_modifier_key_filter.dart';
@@ -300,6 +301,18 @@ class TerminalViewState extends State<TerminalView> {
   /// Above zero while what the input method typed is being sent.
   var _sendingTextInput = 0;
 
+  /// Where what the terminal sends for its own keys waits behind the keys
+  /// handed to the input method before them, until it answers them: on
+  /// Linux, whose engine lets the one overtake the other.
+  //
+  // CloverTerm fork: keys in order behind the input method on Linux
+  // (deps-upgrade#09).
+  late final _keyOrder =
+      switch (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
+    true => KeyOrderGate(),
+    false => null,
+  };
+
   int? _hoveredHyperlinkId;
 
   var _hyperlinkModifierPressed = false;
@@ -348,6 +361,8 @@ class TerminalViewState extends State<TerminalView> {
   @override
   void didUpdateWidget(TerminalView oldWidget) {
     if (oldWidget.terminal != widget.terminal) {
+      // What waited goes to the terminal its keys were pressed in.
+      _keyOrder?.releaseAll();
       _removeColorQuery(oldWidget.terminal);
       _removeColorSchemeQuery(oldWidget.terminal);
       _removeClipboardHandlers(oldWidget.terminal);
@@ -386,6 +401,7 @@ class TerminalViewState extends State<TerminalView> {
 
   @override
   void dispose() {
+    _keyOrder?.dispose();
     _removeColorQuery(widget.terminal);
     _removeColorSchemeQuery(widget.terminal);
     _removeClipboardHandlers(widget.terminal);
@@ -477,6 +493,11 @@ class TerminalViewState extends State<TerminalView> {
   }
 
   void _reportFocusChange() {
+    if (!_focusNode.hasFocus) {
+      // No answer comes once the keyboard has gone, and what waited for one
+      // was pressed before it went.
+      _keyOrder?.releaseAll();
+    }
     widget.terminal.focusInput(_focusNode.hasFocus);
   }
 
@@ -557,6 +578,7 @@ class TerminalViewState extends State<TerminalView> {
         onKeyEvent: _handleKeyEvent,
         onSelector: _onSelector,
         readOnly: widget.readOnly,
+        keyOrder: _keyOrder,
         child: child,
       );
     } else if (!widget.readOnly) {
@@ -867,22 +889,39 @@ class TerminalViewState extends State<TerminalView> {
         !repeatsAscii &&
         _isPrintable(text) &&
         _composesTypedText) {
+      _keyOrder?.handOver();
       return KeyEventResult.skipRemainingHandlers;
     }
 
     if (output != null) {
-      widget.terminal.onOutput?.call(output);
+      _sendForKey(widget.terminal, (terminal) {
+        terminal.onOutput?.call(output);
+      });
       _scrollToBottom();
       return KeyEventResult.handled;
     }
 
     if (insertsFallback) {
-      widget.terminal.textInput(text);
+      final fallback = text;
+      _sendForKey(widget.terminal, (terminal) {
+        terminal.textInput(fallback);
+      });
       _scrollToBottom();
       return KeyEventResult.handled;
     }
 
     return KeyEventResult.ignored;
+  }
+
+  /// Sends to [terminal] what a key it handles itself sends, behind what
+  /// the input method has still to type for the keys before it.
+  void _sendForKey(Terminal terminal, void Function(Terminal) send) {
+    final keyOrder = _keyOrder;
+    if (keyOrder == null) {
+      send(terminal);
+      return;
+    }
+    keyOrder.send(() => send(terminal));
   }
 
   /// Whether keys left unhandled go on to the system's input method, which

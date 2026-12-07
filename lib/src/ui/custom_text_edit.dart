@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:xterm2/src/ui/key_order_gate.dart';
 import 'package:xterm2/src/ui/text_input_tracker.dart';
 
 class CustomTextEdit extends StatefulWidget {
@@ -24,6 +25,7 @@ class CustomTextEdit extends StatefulWidget {
     this.keyboardAppearance = Brightness.light,
     this.deleteDetection = false,
     this.enableSuggestions = false,
+    this.keyOrder,
   });
 
   final Widget child;
@@ -67,6 +69,15 @@ class CustomTextEdit extends StatefulWidget {
   /// The view text input goes to; null for the one this widget is drawn
   /// in, which may be another window's than the app's first.
   final int? viewId;
+
+  /// Where what the terminal sends for its own keys waits for the input
+  /// method, on Linux: told when the input method answers, and when no
+  /// answer will come. The editing text is not cleared while it waits, as
+  /// the input method may still type into it.
+  //
+  // CloverTerm fork: keys in order behind the input method on Linux
+  // (deps-upgrade#09).
+  final KeyOrderGate? keyOrder;
 
   @override
   CustomTextEditState createState() => CustomTextEditState();
@@ -214,6 +225,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
 
   void _onFocusChange() {
     if (!widget.focusNode.hasFocus) {
+      widget.keyOrder?.releaseAll();
       _discardComposing();
     }
     _openOrCloseInputConnectionIfNeeded();
@@ -298,6 +310,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
       _connection = null;
     }
     _releaseClient();
+    widget.keyOrder?.releaseAll();
   }
 
   /// Cuts the client from this state: Flutter's [TextInput] keeps the last
@@ -361,6 +374,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
     if (_followsDeltas) {
       // A platform that does not report deltas.
       _sendTracked(_tracker.applyValue(value));
+      _inputMethodAnswered();
       return;
     }
 
@@ -368,6 +382,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
 
     if (!_keepsEditingText) {
       _updateClearingEachCommit(value);
+      _inputMethodAnswered();
       return;
     }
 
@@ -389,6 +404,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
       true => composing.textInside(text),
       false => null,
     });
+    _inputMethodAnswered();
 
     if (!isComposing && text.length > _maximumEditingLength) {
       _resetEditingState();
@@ -420,6 +436,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
   void _updateEditingValueWithDeltas(List<TextEditingDelta> deltas) {
     if (_followsDeltas) {
       _sendTracked(_tracker.applyDeltas(deltas));
+      _inputMethodAnswered();
       return;
     }
 
@@ -504,6 +521,14 @@ class CustomTextEditState extends State<CustomTextEdit> {
   }
 
   void _resetEditingState() {
+    // Keys handed to the input method are still to be typed into its text.
+    // The platform may type them into the text it has before it hears that
+    // it was cleared, and that text would be sent again. The next key the
+    // terminal handles clears it instead.
+    if (widget.keyOrder?.isWaiting ?? false) {
+      return;
+    }
+
     if (_followsDeltas) {
       _resetWhenPossible();
       return;
@@ -567,9 +592,26 @@ class CustomTextEditState extends State<CustomTextEdit> {
   }
 
   void _connectionClosed() {
+    widget.keyOrder?.releaseAll();
     _discardComposing();
     _connection = null;
     _releaseClient();
+  }
+
+  /// Tells [CustomTextEdit.keyOrder] that the input method changed its text,
+  /// once what that typed has been sent.
+  void _inputMethodAnswered() {
+    final keyOrder = widget.keyOrder;
+    if (keyOrder == null) {
+      return;
+    }
+
+    if (_currentEditingState.composing.isCollapsed) {
+      keyOrder.answered();
+    } else {
+      // It composes, and takes the keys itself until it is done.
+      keyOrder.releaseAll();
+    }
   }
 }
 
