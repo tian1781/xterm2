@@ -2,14 +2,18 @@ import 'package:test/test.dart';
 import 'package:xterm2_core/xterm2_core.dart';
 
 void main() {
-  test('xterm preserves Shift+Enter as CSI-u input', () {
+  // CloverTerm fork：上游在这里钉的是「没协商也发 `\e[13;2u`」，fork 改成没协商时
+  // 发普通回车（见 LegacyModifiedEnterInputHandler），协商过 kitty 协议才发 CSI u。
+  test('xterm sends an unnegotiated Shift+Enter as a plain enter', () {
     final output = <String>[];
     final terminal =
         Terminal(reflowWithHiddenCursor: false, onOutput: output.add);
 
     terminal.keyInput(TerminalKey.enter, shift: true);
+    terminal.write('\x1b[>1u');
+    terminal.keyInput(TerminalKey.enter, shift: true);
 
-    expect(output, <String>['\x1b[13;2u']);
+    expect(output, <String>['\r', '\x1b[13;2u']);
   });
 
   test('xterm handles resize while scrollback and margins are active', () {

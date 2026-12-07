@@ -32,6 +32,7 @@ const defaultInputHandler = CascadeInputHandler([
   BackspaceInputHandler(),
   ApplicationKeypadInputHandler(),
   ExtendedFunctionKeyInputHandler(),
+  LegacyModifiedEnterInputHandler(),
   KeytabInputHandler(),
   CtrlInputHandler(),
   FixtermsInputHandler(),
@@ -194,6 +195,41 @@ class ModifyOtherKeysInputHandler implements TerminalInputHandler {
     if (event.alt) modifiers += 2;
     if (event.ctrl) modifiers += 4;
     return modifiers;
+  }
+}
+
+/// 程序没开任何扩展键盘模式时，带 Shift / Ctrl 的回车按普通回车发。
+///
+/// 默认 keytab 把 Shift+Enter 编成 `\e[27;2;13~`、Ctrl+Enter 编成
+/// `\e[27;5;13~`——这是 xterm modifyOtherKeys 的格式，只有程序自己开了
+/// modifyOtherKeys（vim 发 `\e[>4;2m`，Emacs 发 `\e[>4;1m`）才认得。上游 5.4.0
+/// 起把 Shift+Enter 改成 kitty 的 `\e[13;2u`，同样只有协商过的程序认得。shell
+/// 的行编辑器两种都不认，把 `;2;13~` 或 `3;2u` 当字面文字插进命令行：`echo AAA`
+/// 后按 Shift+Enter 再打 `echo BBB` 回车，zsh 甚至先执行了一半。xterm 默认、
+/// 系统「终端」、iTerm2 默认、Windows Terminal 在这里都发 `\r`。
+///
+/// 所以两种扩展模式都没开时，去掉 Shift / Ctrl 再查 keytab：得到 `\r`（LNM 下
+/// `\r\n`），带 Alt 时 `\e\r`。开了 modifyOtherKeys（1 或 2）就交回 keytab 照
+/// xterm 编成 CSI 27；开了 kitty 协议时也不管，由 [KittyKeyboardInputHandler]
+/// 处理。
+class LegacyModifiedEnterInputHandler implements TerminalInputHandler {
+  const LegacyModifiedEnterInputHandler([this.keytab]);
+
+  final Keytab? keytab;
+
+  @override
+  String? call(TerminalKeyboardEvent event) {
+    if (event.type == TerminalKeyEventType.release) return null;
+    if (event.key != TerminalKey.enter && event.key != TerminalKey.returnKey) {
+      return null;
+    }
+    if (!event.shift && !event.ctrl) return null;
+    if (event.state.modifyOtherKeysMode != 0) return null;
+    if (event.state.kittyKeyboardMode != 0) return null;
+
+    return KeytabInputHandler(keytab)(
+      event.copyWith(shift: false, ctrl: false),
+    );
   }
 }
 
