@@ -20,7 +20,10 @@ dependencies:
   equatable: ^2.0.3
   flutter:
     sdk: flutter
-  xterm2_core: ^1.1.0
+  # CloverTerm fork：内核取同一个提交里的 `core/`，app 只钉一个 git ref，
+  # 两个包天然是同一个提交（deps-upgrade#09）。这一行是 fork 独有的，不提给上游。
+  xterm2_core:
+    path: core
   zmodem: ^0.0.6
 
 dev_dependencies:
