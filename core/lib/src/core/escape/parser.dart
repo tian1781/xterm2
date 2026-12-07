@@ -41,6 +41,12 @@ class EscapeParser {
     _ => null,
   };
 
+  /// [handler] when it takes runs of wide text, asked once.
+  late final EscapeWideTextHandler? _wideHandler = switch (handler) {
+    final EscapeWideTextHandler wideHandler => wideHandler,
+    _ => null,
+  };
+
   bool _isByteValue(int value) {
     return value >= 0 && value <= 0xff;
   }
@@ -123,25 +129,50 @@ class EscapeParser {
       }
 
       if (handler case final EscapeTextHandler textHandler) {
+        // Hot path for plain output: a run of printable text, or the CR / LF
+        // that ends a line, read straight from the current block.
+        final data = _queue.currentBlock;
+        final start = _queue.offsetInCurrentBlock;
         // A run that starts outside ASCII, a Cyrillic line or a box drawn with
         // its dashes, goes in one piece too to a handler that takes it; else
         // every such letter goes down the slow path, one writeChar at a time.
         final narrowHandler = _narrowHandler;
-        final runLength = _queue.printableRunLength(
+        final runLength = _queue.printableRunLengthAt(
+          data,
+          start,
           narrow: narrowHandler != null,
         );
         if (runLength > 0) {
           tokenBegin = _queue.totalConsumed;
-          final data = _queue.currentBlock;
-          final start = _queue.currentCodeUnitOffset;
           final outsideAscii = _queue.runStartsOutsideAscii;
-          _queue.consumeAsciiCodeUnits(runLength);
+          _queue.skipCodeUnitsInCurrentBlock(runLength);
           if (narrowHandler != null && outsideAscii) {
             narrowHandler.writeNarrowText(data, start, start + runLength);
           } else {
             textHandler.writeText(data, start, start + runLength);
           }
           continue;
+        }
+        final codeUnit = data.codeUnitAt(start);
+        if (codeUnit == Ascii.CR || codeUnit == Ascii.LF) {
+          tokenBegin = _queue.totalConsumed;
+          _queue.skipCodeUnitsInCurrentBlock(1);
+          if (codeUnit == Ascii.CR) {
+            handler.carriageReturn();
+          } else {
+            handler.lineFeed();
+          }
+          continue;
+        }
+        final wideHandler = _wideHandler;
+        if (wideHandler != null && codeUnit > 0x11ff) {
+          final wideLength = ByteConsumer.wideRunLengthAt(data, start);
+          if (wideLength > 0) {
+            tokenBegin = _queue.totalConsumed;
+            _queue.skipCodeUnitsInCurrentBlock(wideLength);
+            wideHandler.writeWideText(data, start, start + wideLength);
+            continue;
+          }
         }
       }
 

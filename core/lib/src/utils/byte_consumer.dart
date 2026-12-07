@@ -129,8 +129,17 @@ class ByteConsumer {
   /// whole UTF-16 code unit.
   int printableRunLength({required bool narrow}) {
     _advancePastConsumedBlocks();
-    final data = _queue.first.data;
-    final begin = _currentOffset;
+    return printableRunLengthAt(
+      _queue.first.data,
+      _currentOffset,
+      narrow: narrow,
+    );
+  }
+
+  /// [printableRunLength] for [data] from [begin], as read with
+  /// [currentBlock] and [offsetInCurrentBlock]: the same scan, without first
+  /// stepping past finished blocks.
+  int printableRunLengthAt(String data, int begin, {required bool narrow}) {
     var offset = begin;
     while (offset < data.length) {
       final codeUnit = data.codeUnitAt(offset);
@@ -159,6 +168,41 @@ class ByteConsumer {
     }
     _runStartsOutsideAscii = offset > begin;
     return offset - begin;
+  }
+
+  /// The length of the run in [data] from [begin] of characters two cells
+  /// wide, each a whole UTF-16 code unit and none of them Hangul, whose jamo
+  /// compose into syllables: a line of Chinese or Japanese, for
+  /// `Buffer.writeWide`.
+  static int wideRunLengthAt(String data, int begin) {
+    var offset = begin;
+    while (offset < data.length) {
+      final codeUnit = data.codeUnitAt(offset);
+      // Nothing below U+1100 is wide; U+1100-U+11FF, U+A960-U+A97F and
+      // U+AC00-U+D7FF are Hangul, then come the surrogates.
+      if (codeUnit <= 0x11ff ||
+          codeUnit >= 0xa960 && codeUnit <= 0xa97f ||
+          codeUnit >= 0xac00 && codeUnit <= 0xdfff ||
+          unicodeV11.wcwidth(codeUnit) != 2) {
+        break;
+      }
+      offset++;
+    }
+    return offset - begin;
+  }
+
+  /// [currentCodeUnitOffset] without first stepping past finished blocks. Only
+  /// valid right after [currentBlock], before anything else is consumed.
+  int get offsetInCurrentBlock => _currentOffset;
+
+  /// [consumeAsciiCodeUnits] for [count] code units the caller has already
+  /// read from [currentBlock] at [offsetInCurrentBlock]: no bounds check, no
+  /// stepping past blocks. The parser's hot path for text and CR / LF.
+  void skipCodeUnitsInCurrentBlock(int count) {
+    _currentOffset += count;
+    _remainingCodeUnits -= count;
+    _totalConsumed += count;
+    _rollbackAvailable += count;
   }
 
   void consumeAsciiCodeUnits(int count) {

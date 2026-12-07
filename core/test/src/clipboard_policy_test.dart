@@ -10,7 +10,9 @@ void main() {
         '\x1b[4;58;2;1;2;3me\u0301界'
         '\x1b]8;;\x1b\\\x1b[0m\r\n2\r\n3\r\n4');
     final line = terminal.buffer.lines[0];
-    expect(line.length, 3);
+    // CloverTerm fork：滚进历史的行不逐行压缩，保持整宽（上游这里是 3）。改宽度时
+    // 照上游整批压缩，下面 resize 之后的断言照旧。
+    expect(line.length, 100);
     expect(line.getText(), 'e\u0301界');
     expect(line.getCombiningCharacters(0), '\u0301');
     expect(line.getUnderlineColor(0), isNot(0));

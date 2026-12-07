@@ -535,3 +535,14 @@ abstract interface class EscapeNarrowTextHandler implements EscapeTextHandler {
   /// ASCII.
   void writeNarrowText(String text, int start, int end);
 }
+
+/// A text handler that also takes runs of characters two cells wide in one
+/// go: a line of Chinese or Japanese.
+//
+// CloverTerm fork: the fast path for CJK output, see `Buffer.writeWide`.
+abstract interface class EscapeWideTextHandler implements EscapeTextHandler {
+  /// Writes the characters of [text] from [start] to [end]: each two cells
+  /// wide, a whole UTF-16 code unit and not Hangul, as
+  /// `ByteConsumer.wideRunLengthAt` counts them.
+  void writeWideText(String text, int start, int end);
+}

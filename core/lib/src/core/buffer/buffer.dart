@@ -223,6 +223,82 @@ class Buffer {
     };
   }
 
+  /// Writes the characters of [text] from [start] to [end], each two cells
+  /// wide, a whole UTF-16 code unit and not Hangul: what the parser's fast
+  /// path for CJK hands over. The cells end up exactly as [writeChar] one at
+  /// a time leaves them.
+  //
+  // CloverTerm fork. Chinese output went through writeChar one character at a
+  // time, and every one of them asked whether it joins the cell before
+  // (_joinsPreviousGrapheme) and looked up the current line half a dozen
+  // times, each lookup now also checking the line is wide enough. A wide
+  // character that follows a wide base with no combining marks never joins
+  // it (the same shortcut _joinsPreviousGrapheme takes), so once the first
+  // character of the run has its own cell the rest are written a row at a
+  // time.
+  void writeWide(String text, int start, int end) {
+    final width = viewWidth;
+    if (terminal.insertMode ||
+        !terminal.autoWrapMode ||
+        !charset.isAscii ||
+        _marginLeft != 0 ||
+        _marginRight != width - 1 ||
+        width < 2) {
+      for (var index = start; index < end; index++) {
+        writeChar(text.codeUnitAt(index));
+      }
+      return;
+    }
+
+    var index = start;
+    if (terminal.graphemeClusterMode && !_wideStartsOwnGrapheme()) {
+      writeChar(text.codeUnitAt(index++));
+      // A character that joined the grapheme before it leaves that grapheme
+      // as the base, which the next one may join too.
+      while (index < end && !_wideStartsOwnGrapheme()) {
+        writeChar(text.codeUnitAt(index++));
+      }
+    }
+
+    final style = terminal.cursor;
+    while (index < end) {
+      if (_cursorX >= width) {
+        _wrapInput();
+      }
+      if (_cursorX == width - 1) {
+        currentLine.setCell(_cursorX, 0, 1, style);
+        _cursorX = width;
+        _wrapInput(forWideChar: true);
+      }
+
+      final line = currentLine;
+      var x = _cursorX;
+      final count = min((width - x) >> 1, end - index);
+      for (final rowEnd = index + count; index < rowEnd; index++) {
+        line.clearWideCellAt(x, style);
+        line.clearWideCellAt(x + 1, style);
+        line.setCell(x, text.codeUnitAt(index), 2, style);
+        line.setCell(x + 1, 0, 0, style);
+        x += 2;
+      }
+      _cursorX = x;
+    }
+  }
+
+  /// Whether a character two cells wide, not Hangul, written at the cursor
+  /// starts a grapheme of its own: [_joinsPreviousGrapheme] is false for it
+  /// without asking the characters package.
+  bool _wideStartsOwnGrapheme() {
+    final index = _previousCellIndex();
+    if (index == null) return true;
+    final line = currentLine;
+    final base = line.getCodePoint(index);
+    if (base == 0) return true;
+    return line.getCombiningCharacters(index) == null &&
+        unicodeV11.wcwidth(base) == 2 &&
+        !_isHangul(base);
+  }
+
   /// Writes a single character to the _terminal. Escape sequences or special
   /// characters are not interpreted and directly added to the buffer.
   ///
@@ -1033,8 +1109,7 @@ class Buffer {
     if (_canScrollUpByPushingLines) {
       final linesToPush = min(count, viewHeight);
       for (var i = 0; i < linesToPush; i++) {
-        lines.push(_newEmptyLine());
-        _compactScrolledOutLine();
+        _pushEmptyLine();
       }
       return;
     }
@@ -1066,8 +1141,12 @@ class Buffer {
       if (!isInHorizontalMarginOrPendingWrap) return;
       if (_cursorY == _marginBottom) {
         if (marginTop == 0 && !isAltBuffer) {
-          lines.insert(absoluteMarginBottom + 1, _newEmptyLine());
-          _compactScrolledOutLine();
+          final insertAt = absoluteMarginBottom + 1;
+          if (insertAt == lines.length) {
+            _pushEmptyLine();
+          } else {
+            lines.insert(insertAt, _newEmptyLine());
+          }
         } else {
           scrollUp(1);
         }
@@ -1083,8 +1162,7 @@ class Buffer {
       if (isAltBuffer) {
         scrollUp(1);
       } else {
-        lines.push(_newEmptyLine());
-        _compactScrolledOutLine();
+        _pushEmptyLine();
       }
     } else {
       // there're still lines so we simply move cursor down.
@@ -1439,8 +1517,7 @@ class Buffer {
   void scrollClear() {
     final lineCount = _visibleContentLineCount();
     for (var i = 0; i < lineCount; i++) {
-      lines.push(_newEmptyLine());
-      _compactScrolledOutLine();
+      _pushEmptyLine();
     }
     _markScreenClear();
   }
@@ -1493,7 +1570,6 @@ class Buffer {
         continue;
       }
       lines.push(_newEmptyLine());
-      _compactScrolledOutLine();
     }
 
     _cursorY = min(promptTop + promptLines.length - 1, viewHeight - 1);
@@ -1504,7 +1580,6 @@ class Buffer {
     lines.clear();
     for (var i = 0; i < viewHeight; i++) {
       lines.push(_newEmptyLine());
-      _compactScrolledOutLine();
     }
     _forceScrollToBottomGeneration++;
   }
@@ -1674,11 +1749,6 @@ class Buffer {
     _resizeViewport(oldWidth, oldHeight, newWidth, newHeight);
   }
 
-  void _compactScrolledOutLine() {
-    final index = scrollBack - 1;
-    if (index >= 0) lines[index].compact();
-  }
-
   /// Create a new [CellAnchor] at the specified [x] and [y] coordinates.
   CellAnchor createAnchor(int x, int y) {
     return lines[y].createAnchor(x);
@@ -1713,6 +1783,27 @@ class Buffer {
   BufferLine _newEmptyLine([int? width]) {
     final line = BufferLine(width ?? viewWidth);
     return line;
+  }
+
+  /// Appends an empty line at the bottom. Once the scrollback is full the
+  /// oldest line falls off the top; its storage is reused for the new line
+  /// instead of allocating one per line feed — otherwise a flood of output
+  /// allocates a line per line feed and leaves every scrolled-off one to the
+  /// GC. Lines that still carry anchors are never reused.
+  ///
+  /// Lines that scroll into the history keep their full width: compacting
+  /// each one as it goes (upstream since 5.4.0) saves memory but costs more
+  /// than the line feed itself on a flood of output, and a compacted line
+  /// cannot be reused.
+  void _pushEmptyLine() {
+    if (lines.isFull) {
+      final oldest = lines[0];
+      if (oldest.resetForReuse(viewWidth)) {
+        lines.push(oldest);
+        return;
+      }
+    }
+    lines.push(_newEmptyLine());
   }
 
   static final defaultWordSeparators = <int>{

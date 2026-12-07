@@ -100,7 +100,10 @@ void main() {
   });
 
   group('Buffer history compaction', () {
-    test('compacts rows as they scroll out of the viewport', () {
+    // CloverTerm fork：上游在这里钉的是「行一滚进历史就压缩」。fork 不逐行压缩
+    // （压缩本身是刷屏的主要开销，压过的行也不能复用，见 Buffer._pushEmptyLine），
+    // 滚进历史的行保持整宽；改宽度时照上游整批压缩（下面「re-compacts」那条）。
+    test('keeps rows at full width as they scroll out of the viewport', () {
       final terminal = Terminal(maxLines: 100);
       terminal.resize(80, 5);
       for (var i = 0; i < 20; i++) {
@@ -109,8 +112,7 @@ void main() {
 
       final history = terminal.buffer.lines[0];
       expect(history.getText(), equals('line 0'));
-      expect(history.data.lengthInBytes, equals(history.length * 16));
-      expect(history.length, lessThan(80));
+      expect(history.length, equals(80));
 
       // Viewport rows keep their full-width allocation for in-place edits.
       final viewportTop = terminal.buffer.scrollBack;
