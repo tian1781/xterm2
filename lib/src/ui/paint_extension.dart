@@ -14,6 +14,17 @@ typedef TerminalPaintCallback = void Function(TerminalPaintContext context);
 typedef TerminalCellForegroundFilter = bool Function(
     BufferLine line, int column);
 
+/// Returns the cell columns of [line] whose glyphs are replaced, as a flat
+/// list of half-open `[start, end)` pairs sorted by start: `[0, 4, 5, 12]`
+/// covers columns 0-3 and 5-11. Return `null` or an empty list to replace
+/// nothing.
+///
+/// A replaced cell is painted as `*` (a wide cell as `＊`) in the cell's own
+/// colors and attributes, so the column count never shifts. The buffer is not
+/// touched: selection, copy and search still see the real text. Used to keep
+/// text off screen shares and screenshots.
+typedef TerminalLineMask = List<int>? Function(BufferLine line);
+
 /// Optional application painting and cell foreground filtering for a terminal.
 ///
 /// Callbacks run synchronously during paint, clipped to the content viewport.
@@ -26,6 +37,7 @@ class TerminalPaintExtension {
     this.beforeCellForegrounds,
     this.afterCellForegrounds,
     this.cellForegroundFilter,
+    this.lineMask,
     this.repaint,
   });
 
@@ -41,6 +53,12 @@ class TerminalPaintExtension {
   final TerminalPaintCallback? afterCellForegrounds;
 
   final TerminalCellForegroundFilter? cellForegroundFilter;
+
+  /// Asked once per visible line and frame for the cells whose glyphs are
+  /// painted as asterisks; see [TerminalLineMask]. Applies to the text and to
+  /// its selection and search recoloring. A cell [cellForegroundFilter] hides
+  /// stays hidden.
+  final TerminalLineMask? lineMask;
 
   /// Requests a repaint when application-owned graphics change.
   final Listenable? repaint;

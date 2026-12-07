@@ -186,6 +186,20 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     markNeedsPaint();
   }
 
+  /// Mask ranges of the lines painted in the current frame, indexed from the
+  /// first visible line. Only built when [TerminalPaintExtension.lineMask] is
+  /// set.
+  List<List<int>?>? _frameMasks;
+  int _frameMaskFirstLine = 0;
+
+  List<int>? _maskFor(int line) {
+    final masks = _frameMasks;
+    if (masks == null) return null;
+    final index = line - _frameMaskFirstLine;
+    if (index < 0 || index >= masks.length) return null;
+    return masks[index];
+  }
+
   TerminalSize? _viewportSize;
 
   final TerminalPainter _painter;
@@ -929,6 +943,17 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
           );
     _paintExtensionCallback(extension?.beforeCellBackgrounds, frame);
 
+    final lineMask = extension?.lineMask;
+    if (lineMask == null) {
+      _frameMasks = null;
+    } else {
+      _frameMaskFirstLine = effectFirstLine;
+      _frameMasks = [
+        for (var i = effectFirstLine; i <= effectLastLine; i++)
+          lineMask(lines[i]),
+      ];
+    }
+
     for (var i = effectFirstLine; i <= effectLastLine; i++) {
       _painter.paintLineBackgrounds(
         canvas,
@@ -1029,6 +1054,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
               false => null,
             },
             cursorForeground: cursorForeground,
+            maskRanges: _maskFor(i),
           ) ||
           hasBlinkingText;
     }
@@ -1328,6 +1354,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         cursorForeground: cursorForeground,
         foregroundOverride: foreground,
         ensureSelectionContrast: true,
+        maskRanges: _maskFor(segment.line),
       );
       canvas.restore();
     }
@@ -1448,6 +1475,7 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
         cursorForeground: cursorForeground,
         foregroundOverride: _painter.searchHitForegroundColor,
         ensureSelectionContrast: true,
+        maskRanges: _maskFor(line),
       );
     }
     canvas.restore();
