@@ -221,6 +221,15 @@ class CustomTextEditState extends State<CustomTextEdit> {
     );
 
     _connection?.setCaretRect(caretRect);
+
+    // CloverTerm fork: the Linux embedder places the input method's candidate
+    // window from the composing rect only; it ignores the caret rect. Without
+    // it fcitx5 / ibus candidates open away from the cursor, at the edge of
+    // the window (CloverTerm deps-upgrade#38). The other platforms place
+    // theirs from the caret rect and stay as they were.
+    if (defaultTargetPlatform == TargetPlatform.linux) {
+      _connection?.setComposingRect(caretRect);
+    }
   }
 
   void _onFocusChange() {
