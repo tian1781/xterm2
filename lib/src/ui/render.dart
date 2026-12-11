@@ -174,7 +174,17 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
   String? _composingText;
   set composingText(String? value) {
     if (value == _composingText) return;
+    final starts = (_composingText ?? '').isEmpty && (value ?? '').isNotEmpty;
     _composingText = value;
+    // CloverTerm fork: a composition is drawn at the cursor. A reader who had
+    // scrolled back would compose without seeing it, with the input method's
+    // candidates parked at the edge of the screen (CloverTerm deps-upgrade#38);
+    // go to the cursor as a typed key does once it is committed.
+    if (starts && !_stickToBottom) {
+      _cancelClearFollow();
+      _stickToBottom = true;
+      markNeedsLayout();
+    }
     markNeedsPaint();
   }
 
@@ -523,6 +533,13 @@ class RenderTerminal extends RenderBox with RelayoutWhenSystemFontsChangeMixin {
     _recordTerminalLayoutState();
 
     _updateScrollOffset();
+
+    // CloverTerm fork: the scroll offset is corrected below without telling
+    // its listeners, and a change of the terminal reported the cursor's rect
+    // before this layout, against the offset of the frame before. Output that
+    // scrolled the view left the input method with a rect below the view
+    // (CloverTerm deps-upgrade#38); report it again once this frame is laid out.
+    _notifyEditableRectAfterFrame();
 
     if (_stickToBottom) {
       _offset.correctBy(_stickyScrollOffset - _scrollOffset);

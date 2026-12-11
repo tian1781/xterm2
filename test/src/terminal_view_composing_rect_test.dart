@@ -74,6 +74,69 @@ void main() {
     },
   );
 
+  testWidgets(
+    'after output that scrolls the view, the caret rect reported is inside it',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        final terminal = Terminal();
+        await tester.pumpWidget(
+          MaterialApp(home: TerminalView(terminal, autofocus: true)),
+        );
+        await tester.tap(find.byType(TerminalView));
+        await tester.pump();
+        for (var i = 0; i < 200; i++) {
+          terminal.write('line $i\r\n');
+        }
+        await tester.pump();
+        await tester.pump();
+
+        final view = tester.getRect(find.byType(TerminalView));
+        final caret = lastRect('TextInput.setCaretRect')!;
+        final y = (caret['y'] as num).toDouble();
+        expect(y, greaterThanOrEqualTo(view.top));
+        expect(y, lessThan(view.bottom));
+        expect(lastRect('TextInput.setMarkedTextRect'), caret);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
+  testWidgets('a composition started while scrolled back goes to the cursor', (
+    tester,
+  ) async {
+    final terminal = Terminal();
+    final scroll = ScrollController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TerminalView(terminal, autofocus: true, scrollController: scroll),
+      ),
+    );
+    await tester.tap(find.byType(TerminalView));
+    await tester.pump();
+    for (var i = 0; i < 200; i++) {
+      terminal.write('line $i\r\n');
+    }
+    await tester.pump();
+    final end = scroll.position.maxScrollExtent;
+    expect(scroll.offset, end);
+    scroll.jumpTo(end / 2);
+    await tester.pump();
+    expect(scroll.offset, lessThan(end));
+
+    binding.testTextInput.updateEditingValue(
+      const TextEditingValue(
+        text: 'ni',
+        selection: TextSelection.collapsed(offset: 2),
+        composing: TextRange(start: 0, end: 2),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(scroll.offset, scroll.position.maxScrollExtent);
+  });
+
   testWidgets('macOS / Windows: caret rect only, as before', (tester) async {
     for (final platform in [TargetPlatform.macOS, TargetPlatform.windows]) {
       debugDefaultTargetPlatformOverride = platform;
