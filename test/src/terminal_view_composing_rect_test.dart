@@ -43,6 +43,37 @@ void main() {
     }
   });
 
+  testWidgets(
+    'Linux: sends the rects again when a composition is reported, since the '
+    'embedder takes a cursor location only while composing',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      try {
+        await pumpFocusedTerminal(tester);
+        final before = lastRect('TextInput.setMarkedTextRect');
+        binding.testTextInput.log.clear();
+
+        binding.testTextInput.updateEditingValue(
+          const TextEditingValue(
+            text: 'ni',
+            selection: TextSelection.collapsed(offset: 2),
+            composing: TextRange(start: 0, end: 2),
+          ),
+        );
+        await tester.pump();
+
+        expect(lastRect('TextInput.setMarkedTextRect'), before);
+        // A value without a composition sends nothing more.
+        binding.testTextInput.log.clear();
+        binding.testTextInput.updateEditingValue(TextEditingValue.empty);
+        await tester.pump();
+        expect(lastRect('TextInput.setMarkedTextRect'), isNull);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
   testWidgets('macOS / Windows: caret rect only, as before', (tester) async {
     for (final platform in [TargetPlatform.macOS, TargetPlatform.windows]) {
       debugDefaultTargetPlatformOverride = platform;

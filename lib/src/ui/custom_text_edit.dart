@@ -210,7 +210,10 @@ class CustomTextEditState extends State<CustomTextEdit> {
     }
   }
 
+  Rect? _lastCaretRect;
+
   void setEditableRect(Rect rect, Rect caretRect) {
+    _lastCaretRect = caretRect;
     if (!hasInputConnection) {
       return;
     }
@@ -230,6 +233,30 @@ class CustomTextEditState extends State<CustomTextEdit> {
     if (defaultTargetPlatform == TargetPlatform.linux) {
       _connection?.setComposingRect(caretRect);
     }
+  }
+
+  /// CloverTerm fork: the Linux embedder takes a new cursor location only
+  /// while it is composing (`update_im_cursor_position` returns early
+  /// otherwise), and the terminal reports its rects when the cursor moves,
+  /// which is before a composition starts. So the rects are sent again each
+  /// time the input method reports a composition in progress.
+  void _resendEditableRectWhileComposing(TextEditingValue value) {
+    if (defaultTargetPlatform != TargetPlatform.linux) return;
+    final composing = value.composing;
+    if (!composing.isValid || composing.isCollapsed) return;
+    final caretRect = _lastCaretRect;
+    if (caretRect == null || !hasInputConnection) return;
+    // Straight to the channel: TextInputConnection.setComposingRect drops a
+    // rect equal to the one it sent last, and this one is.
+    SystemChannels.textInput.invokeMethod<void>(
+      'TextInput.setMarkedTextRect',
+      <String, dynamic>{
+        'width': caretRect.width,
+        'height': caretRect.height,
+        'x': caretRect.left,
+        'y': caretRect.top,
+      },
+    );
   }
 
   void _onFocusChange() {
@@ -380,6 +407,7 @@ class CustomTextEditState extends State<CustomTextEdit> {
   }
 
   void _updateEditingValue(TextEditingValue value) {
+    _resendEditableRectWhileComposing(value);
     if (_followsDeltas) {
       // A platform that does not report deltas.
       _sendTracked(_tracker.applyValue(value));
